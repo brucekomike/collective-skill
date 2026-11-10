@@ -1,0 +1,20 @@
+# Nextcloud Collectives connection settings
+# Copy this file to config.sh and fill in the values. config.sh is git-ignored;
+# keep it mode 600 and never upload it with an agent toolkit.
+# Create a dedicated app password in Nextcloud: Settings -> Security ->
+# Devices/sessions -> Create new token. The Collectives app reads and writes
+# page files in your Nextcloud files, so the token needs Files access too.
+
+export COLLECTIVE_URL="https://cloud.example.com"   # no trailing slash needed
+export COLLECTIVE_USER="your-username"
+export COLLECTIVE_TOKEN="app-password-token"
+
+# Optional: proxy for slow networks (applies to all requests)
+# export COLLECTIVE_PROXY="http://127.0.0.1:7890"
+
+# Optional: named extra sites, selected with COLLECTIVE_SITE=<name>
+# export COLLECTIVE_SITE_WORK_URL="https://cloud2.example.org"
+# export COLLECTIVE_SITE_WORK_USER="alice"
+# export COLLECTIVE_SITE_WORK_TOKEN="another-app-password"
+# export COLLECTIVE_SITE_WORK_PROXY=""
+# export COLLECTIVE_SITE="work"
