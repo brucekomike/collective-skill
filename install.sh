@@ -1,31 +1,47 @@
 #!/usr/bin/env bash
-# install.sh — install the collective skill for Agent Skills-compatible clients
+# install.sh — install the collective skill for Agent Skills-compatible clients.
 #
-# Installs the canonical skill to ~/.agents/skills/collective and creates a
-# Claude Code compatibility link at ~/.claude/skills/collective. Seeds
-# ~/.config/collective-skill/config.sh from the bundled example when absent.
+# Installs the skill and compatibility links only. It never creates or copies
+# credentials; those belong in a workspace's ignored .config/.credentials.sh.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 SKILLS_SRC="${SCRIPT_DIR}/.agents/skills"
 SKILLS_DST="${HOME}/.agents/skills"
-CLAUDE_SKILLS_DST="${HOME}/.claude/skills"
-CONFIG_DIR="${HOME}/.config/collective-skill"
+LINK_ROOTS=("${HOME}/.claude/skills" "${HOME}/.qwen/skills")
 
-echo "==> Installing skill to ${SKILLS_DST}"
-mkdir -p "$SKILLS_DST" "$CLAUDE_SKILLS_DST" "$CONFIG_DIR"
+[[ -d "$SKILLS_SRC" ]] || { echo "no skills to install in ${SKILLS_SRC}" >&2; exit 1; }
 
-for skill in "$SKILLS_SRC"/*; do
-  name="$(basename "$skill")"
-  rm -rf "${SKILLS_DST:?}/$name"
-  cp -r "$skill" "$SKILLS_DST/"
-  ln -sfn "$SKILLS_DST/$name" "$CLAUDE_SKILLS_DST/$name"
-done
+LOADER="${SKILL_CONFIG_LOADER:-${HOME}/.config/skill-config/loader.sh}"
+if [[ ! -f "$LOADER" ]]; then
+  cat >&2 <<EOF
+install.sh: shared config loader not found at ${LOADER}
 
-if [[ ! -f "$CONFIG_DIR/config.sh" ]]; then
-  cp "${SCRIPT_DIR}/config.sh.example" "$CONFIG_DIR/config.sh"
-  chmod 600 "$CONFIG_DIR/config.sh"
-  echo "==> Seeded $CONFIG_DIR/config.sh — fill in COLLECTIVE_URL/USER/TOKEN"
+  Install a bk-skills bundle, which carries the loader and bundled skills:
+    gh release download --repo brucekomike/bk-skills --pattern '*.tar.gz'
+    bash scripts/install-bundle.sh ./bk-skills-*.tar.gz
+    # or: bash scripts/install-bundle.sh --latest
+
+  Nothing was installed. Override with SKILL_CONFIG_LOADER=/path/to/loader.sh
+EOF
+  exit 3
 fi
 
-echo "==> Done. Test: bash ${SKILLS_DST}/collective/scripts/collective.sh collectives"
+mkdir -p "$SKILLS_DST"
+for skill in "$SKILLS_SRC"/*/; do
+  name="$(basename "$skill")"
+  rm -rf "${SKILLS_DST:?}/$name"
+  mkdir -p "$SKILLS_DST/$name"
+  cp -R "$skill/." "$SKILLS_DST/$name/"
+  chmod 755 "$SKILLS_DST/$name/scripts/"*.sh 2>/dev/null || true
+  for root in "${LINK_ROOTS[@]}"; do
+    mkdir -p "$root"
+    rm -rf "${root:?}/$name"
+    ln -s "$SKILLS_DST/$name" "$root/$name"
+  done
+  printf '%-14s %s\n' "$name" "$([[ -f "$SKILLS_DST/$name/SKILL.md" ]] && echo OK || echo MISSING)"
+done
+
+echo
+echo "No credentials were installed. See credentials.sh.example and config.sh.example"
+echo "for <workspace-root>/.config/.credentials.sh and .collective-skill.sh."
