@@ -57,13 +57,14 @@
 # "-" in an optional argument keeps the current value. No permanent-delete
 # commands on purpose; trash-page is recoverable via restore.
 #
-# Config: the first file found among $COLLECTIVE_CONFIG, ./config.sh, and
-# ~/.config/collective-skill/config.sh. Each site needs COLLECTIVE_URL (e.g.
-# https://cloud.example.com), COLLECTIVE_USER, COLLECTIVE_TOKEN (app password),
-# and an optional COLLECTIVE_PROXY. Values exported in the real environment
-# override the config file. COLLECTIVE_SITE selects a named profile defined as
-# COLLECTIVE_SITE_<PROFILE>_URL/USER/TOKEN (optional _PROXY); "default" is the
-# plain COLLECTIVE_URL/USER/TOKEN. See "collective.sh sites" for what is set.
+# Config is resolved by the shared loader. Prefer one array per site:
+#   COLLECTIVE_OSS=(url username app-password [proxy|nil])
+# COLLECTIVE_SITE selects a profile; "default" uses COLLECTIVE_URL/USER/TOKEN.
+# Legacy COLLECTIVE_SITE_<NAME>_URL/USER/TOKEN[/PROXY] profiles still load.
+# Values exported in the real environment always win.
+#
+# A workspace profile can source a shared .credentials.sh first, then map a
+# Nextcloud site once: COLLECTIVE_OSS=("${NC_OSS[@]}"). See config.sh.example.
 #
 # Page content is not served by the API: it lives as markdown files in the
 # user's Nextcloud files under the hidden Collectives mount (per-server folder
@@ -71,22 +72,36 @@
 # collectivePath). Reads and writes go through WebDAV accordingly.
 set -euo pipefail
 
-# Capture the real environment before sourcing, so exported values always win
-# over the config file (same resolution order as deck-skill's deck.sh).
+# The shared loader owns config discovery and profile expansion. It is required:
+# without it, this skill must not guess which workspace or config file to use.
+_COL_LOADER="${SKILL_CONFIG_LOADER:-${HOME}/.config/skill-config/loader.sh}"
+if [[ ! -f "$_COL_LOADER" ]]; then
+  cat >&2 <<EOF
+collective: shared config loader not found at $_COL_LOADER
+
+  Install a bk-skills bundle, which carries the loader and bundled skills:
+    gh release download --repo brucekomike/bk-skills --pattern '*.tar.gz'
+    bash scripts/install-bundle.sh ./bk-skills-*.tar.gz
+    # or: bash scripts/install-bundle.sh --latest
+
+  Override the location with SKILL_CONFIG_LOADER=/path/to/loader.sh
+EOF
+  exit 3
+fi
+# shellcheck disable=SC1090
+source "$_COL_LOADER"
+
+# Capture the real environment before sourcing, so exported values always win.
 _COL_ENV_URL="${COLLECTIVE_URL:-}"
 _COL_ENV_USER="${COLLECTIVE_USER:-}"
 _COL_ENV_TOKEN="${COLLECTIVE_TOKEN:-}"
 _COL_ENV_SITE="${COLLECTIVE_SITE:-}"
 _COL_ENV_PROXY="${COLLECTIVE_PROXY:-}"
-_COL_CONFIG="${COLLECTIVE_CONFIG:-}"
-if [[ -z "$_COL_CONFIG" ]]; then
-  for _candidate in "${PWD}/config.sh" "${HOME}/.config/collective-skill/config.sh"; do
-    if [[ -f "$_candidate" ]]; then
-      _COL_CONFIG="$_candidate"
-      break
-    fi
-  done
-fi
+
+# $COLLECTIVE_CONFIG -> nearest workspace .config/.collective-skill.sh ->
+# ./config.sh -> ~/.config/collective-skill/config.sh. That profile may source
+# the workspace's sibling .credentials.sh to reuse a Nextcloud app password.
+_COL_CONFIG="$(skillconf_find COLLECTIVE || true)"
 if [[ -n "$_COL_CONFIG" && -f "$_COL_CONFIG" ]]; then
   # shellcheck disable=SC1090
   source "$_COL_CONFIG"
@@ -97,40 +112,29 @@ if [[ ! "$COLLECTIVE_SITE" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
   echo "collective: invalid COLLECTIVE_SITE: $COLLECTIVE_SITE (letters, digits, underscores)" >&2
   exit 1
 fi
-_COL_SITE_KEY="${COLLECTIVE_SITE^^}"
 
-# Snapshot the plain (default-site) settings before a profile can replace them,
-# so `collective.sh sites` can report both.
+# Snapshot the plain (default-site) settings before profile expansion for `sites`.
 _COL_DEFAULT_URL="${_COL_ENV_URL:-${COLLECTIVE_URL:-}}"
 _COL_DEFAULT_USER="${_COL_ENV_USER:-${COLLECTIVE_USER:-}}"
 _COL_DEFAULT_TOKEN="${_COL_ENV_TOKEN:-${COLLECTIVE_TOKEN:-}}"
 
-if [[ "$_COL_SITE_KEY" != "DEFAULT" ]]; then
-  _COL_PROFILE_URL="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${_COL_SITE_KEY}_URL:-}\"")"
-  _COL_PROFILE_USER="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${_COL_SITE_KEY}_USER:-}\"")"
-  _COL_PROFILE_TOKEN="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${_COL_SITE_KEY}_TOKEN:-}\"")"
-  _COL_PROFILE_PROXY="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${_COL_SITE_KEY}_PROXY:-}\"")"
-  if [[ -z "$_COL_PROFILE_URL" && -z "$_COL_ENV_URL" ]]; then
+if [[ "${COLLECTIVE_SITE^^}" != "DEFAULT" ]]; then
+  # The shared loader reads COLLECTIVE_<SITE>=(url user token [proxy]) or the
+  # legacy COLLECTIVE_SITE_<NAME>_URL/USER/TOKEN form. Nil/absent proxy is unset.
+  if ! skillconf_apply COLLECTIVE "$COLLECTIVE_SITE" && [[ -z "$_COL_ENV_URL" ]]; then
     echo "collective: unknown site profile: $COLLECTIVE_SITE" >&2
-    echo "collective: define COLLECTIVE_SITE_${_COL_SITE_KEY}_URL/USER/TOKEN, or run 'collective.sh sites'" >&2
+    echo "collective: define COLLECTIVE_${COLLECTIVE_SITE^^}=(\"<url>\" \"<username>\" \"<app-password>\" [proxy|nil]), or run 'collective.sh sites'" >&2
     exit 1
-  fi
-  if [[ -n "$_COL_PROFILE_URL" ]]; then
-    COLLECTIVE_URL="$_COL_PROFILE_URL"
-    COLLECTIVE_USER="$_COL_PROFILE_USER"
-    COLLECTIVE_TOKEN="$_COL_PROFILE_TOKEN"
-    if [[ -n "$_COL_PROFILE_PROXY" ]]; then
-      COLLECTIVE_PROXY="$_COL_PROFILE_PROXY"
-    fi
   fi
 fi
 
+# Explicit environment values always override file/profile values.
 COLLECTIVE_URL="${_COL_ENV_URL:-${COLLECTIVE_URL:-}}"
 COLLECTIVE_USER="${_COL_ENV_USER:-${COLLECTIVE_USER:-}}"
 COLLECTIVE_TOKEN="${_COL_ENV_TOKEN:-${COLLECTIVE_TOKEN:-}}"
 COLLECTIVE_PROXY="${_COL_ENV_PROXY:-${COLLECTIVE_PROXY:-}}"
 
-# `sites` only reports what is configured, so it must work with a partial config.
+# `sites` only reports what's configured, so it must work with a partial profile.
 if [[ "${1:-collectives}" != "sites" ]]; then
   _missing=()
   [[ -n "$COLLECTIVE_URL" ]]   || _missing+=(COLLECTIVE_URL)
@@ -138,8 +142,8 @@ if [[ "${1:-collectives}" != "sites" ]]; then
   [[ -n "$COLLECTIVE_TOKEN" ]] || _missing+=(COLLECTIVE_TOKEN)
   if [[ "${#_missing[@]}" -gt 0 ]]; then
     echo "collective: site '$COLLECTIVE_SITE' is missing ${_missing[*]}" >&2
-    echo "collective: searched \$COLLECTIVE_CONFIG, ./config.sh, ~/.config/collective-skill/config.sh (found: ${_COL_CONFIG:-none})" >&2
-    echo "collective: copy config.sh.example to fill these in, or run 'collective.sh sites'" >&2
+    echo "collective: searched \$COLLECTIVE_CONFIG, <workspace>/.config/.collective-skill.sh, ./config.sh, ~/.config/collective-skill/config.sh (found: ${_COL_CONFIG:-none})" >&2
+    echo "collective: copy config.sh.example to a workspace profile, or run 'collective.sh sites'" >&2
     exit 1
   fi
 fi
@@ -256,11 +260,17 @@ dav_put() { # <relative-path> <source-file>
 # List the default site plus every COLLECTIVE_SITE_<NAME>_* profile found in the
 # config. Reports whether a token is set; never prints one.
 list-sites() {
-  local names=("default") key nm url user tok set_or_missing selected
+  local nm key url user tok selected row
+  local -a names=("default")
+  local -A seen=()
+
+  while read -r nm; do
+    [[ -n "$nm" && -z "${seen[$nm]:-}" ]] && { names+=("$nm"); seen[$nm]=1; }
+  done < <(skillconf_listsites COLLECTIVE)
+  # Keep older flat profiles visible during migration too.
   while read -r key; do
-    nm="${key#COLLECTIVE_SITE_}"
-    nm="${nm%_URL}"
-    names+=("${nm,,}")
+    nm="${key#COLLECTIVE_SITE_}"; nm="${nm%_URL}"; nm="${nm,,}"
+    [[ -n "$nm" && -z "${seen[$nm]:-}" ]] && { names+=("$nm"); seen[$nm]=1; }
   done < <(compgen -v 'COLLECTIVE_SITE_' | grep -E '_URL$' | sort -u)
 
   echo "collective: config ${_COL_CONFIG:-none found}; selected site: $COLLECTIVE_SITE" >&2
@@ -270,23 +280,19 @@ list-sites() {
       url="$_COL_DEFAULT_URL"
       user="$_COL_DEFAULT_USER"
       tok="$_COL_DEFAULT_TOKEN"
+      [[ -n "$tok" ]] && tok="set" || tok="missing"
     else
-      key="${nm^^}"
-      url="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${key}_URL:-}\"")"
-      user="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${key}_USER:-}\"")"
-      tok="$(eval "printf '%s' \"\${COLLECTIVE_SITE_${key}_TOKEN:-}\"")"
+      # Resolve in a subshell: listing must not alter the selected site's values.
+      row="$(skillconf_apply COLLECTIVE "$nm" >/dev/null 2>&1 \
+              && printf '%s\t%s\t%s' "${COLLECTIVE_URL:-}" "${COLLECTIVE_USER:-}" \
+                   "$( [[ -n "${COLLECTIVE_TOKEN:-}" ]] && echo set || echo missing )")" \
+        || row=$'\t\tmissing'
+      IFS=$'\t' read -r url user tok <<<"$row"
     fi
     selected=""
-    if [[ "$nm" == "$COLLECTIVE_SITE" ]]; then
-      selected="yes"
-    fi
-    if [[ -n "$tok" ]]; then
-      set_or_missing="set"
-    else
-      set_or_missing="missing"
-    fi
+    [[ "$nm" == "$COLLECTIVE_SITE" ]] && selected="yes"
     printf '%-10s  %-42s  %-14s  %-8s  %s\n' "$nm" "${url:--}" "${user:--}" \
-      "$set_or_missing" "$selected"
+      "${tok:-missing}" "$selected"
   done
 }
 

@@ -7,13 +7,14 @@ Claude Code.
 
 ## Runtime requirements
 
-- Bash 4 or newer, `curl`, and `jq`
+- Bash 4 or newer, `curl`, `jq`, and the shared bk-skills config loader
 - Network access to the Nextcloud server
-- `COLLECTIVE_URL` / `COLLECTIVE_USER` / `COLLECTIVE_TOKEN`, or a
-  `COLLECTIVE_SITE_<NAME>_*` profile selected with `COLLECTIVE_SITE`, in
-  `$COLLECTIVE_CONFIG`, `./config.sh`, or
-  `~/.config/collective-skill/config.sh`. Exported environment values override
-  the config file. `collective.sh sites` lists what is configured.
+- The shared loader at `~/.config/skill-config/loader.sh` and a profile with
+  `COLLECTIVE_<NAME>=(url username app-password [proxy|nil])`, selected with
+  `COLLECTIVE_SITE`. Legacy `COLLECTIVE_SITE_<NAME>_*` and flat settings still
+  load. A workspace profile may source `.config/.credentials.sh` and map
+  `NC_<NAME>` to `COLLECTIVE_<NAME>` so Nextcloud credentials are shared without
+  being duplicated. `collective.sh sites` never prints tokens.
 
 Use the bundled script; it resolves configuration and API paths itself. Do not
 copy the script out of the skill directory.
@@ -23,9 +24,9 @@ copy the script out of the skill directory.
 - All requests use HTTP basic auth with a user-generated app password. The
   token needs Files (WebDAV) access because page content is read and written
   as markdown files. Never store the token in the repository, a skill file, or
-  a prompt. `config.sh` is git-ignored and must stay mode 600. Each site
-  profile carries its own app password; `collective.sh sites` reports which
-  are set without printing them.
+  a prompt. `.config/.credentials.sh` must stay mode 600 and git-ignored. Deck
+  and Collective may map the same Nextcloud token, but separate app passwords
+  provide a smaller revocation scope.
 - The skill intentionally exposes no permanent-delete commands. `trash-page`
   is recoverable via `restore`. Confirm with the user before any destructive
   operation, and do not retry auth failures without user confirmation.

@@ -1,7 +1,7 @@
 ---
 name: collective
 description: Read and manage Nextcloud Collectives group wikis - collectives, page trees, markdown content, search, tags, templates, attachments, public shares - via the Collectives OCS API v1.0 plus WebDAV for page content. Use when the user asks about their wiki, knowledge base, collectives, or a page by title, or to read/write/create/organize wiki pages.
-compatibility: Requires Bash, curl, jq, and network access to a Nextcloud server with the Collectives app (OCS API v1.0, Collectives >= 1.0; page content served from the user's files, not the API). Credentials come from a local config file. Tested against Nextcloud 35.0.2 / Collectives on cloud.ossmedia.cn.
+compatibility: Requires Bash 4+, curl, jq, the shared bk-skills config loader, and network access to Nextcloud with the Collectives app (OCS API v1.0, Collectives >= 1.0; page content served from the user's files, not the API). Tested against Nextcloud 35.0.2 / Collectives.
 ---
 
 # Nextcloud Collectives
@@ -14,11 +14,29 @@ current working directory.
 bash <skill-directory>/scripts/collective.sh <command> [args...]
 ```
 
-Configuration is read from `~/.config/collective-skill/config.sh`
-(`COLLECTIVE_URL`, `COLLECTIVE_USER`, `COLLECTIVE_TOKEN` app password, optional
-`COLLECTIVE_PROXY`). Multiple sites: define `COLLECTIVE_SITE_<NAME>_URL/USER/
-TOKEN` profiles in the same file and select one with `COLLECTIVE_SITE=<name>`;
-`collective.sh sites` lists what is configured.
+Configuration is resolved by the shared loader in
+`~/.config/skill-config/loader.sh`. Prefer one array per site in
+`<workspace-root>/.config/.collective-skill.sh`:
+
+```bash
+COLLECTIVE_OSS=("https://cloud.example" "user" "app-password" "nil")
+COLLECTIVE_SITE=oss
+```
+
+For Nextcloud, the workspace profile can source a sibling
+`<workspace-root>/.config/.credentials.sh` and map a shared `NC_OSS` array:
+
+```bash
+source "$(dirname "${BASH_SOURCE[0]}")/.credentials.sh"
+COLLECTIVE_OSS=("${NC_OSS[@]}")
+COLLECTIVE_SITE=oss
+```
+
+Deck can map the same array as `DECK_OSS=("${NC_OSS[@]}")`, so the URL, username,
+app password and optional proxy are stored once. The existing flat
+`COLLECTIVE_SITE_<NAME>_URL/USER/TOKEN[/PROXY]` form remains supported. Exported
+environment variables override the profile. `collective.sh sites` lists site names
+and reports whether a token is set without printing it.
 
 `<c>` (collective) and `<p>` (page) accept a name (case-insensitive, must be
 unique) or numeric page/collective id. `-` in an optional positional argument
