@@ -216,8 +216,41 @@ resolve_tag() { # collective-id tag-name-or-id -> numeric tag id
 }
 
 dav_get() { "${DAVC[@]}" "$DAV/$(enc "$1")"; }
+
+# RFC 4918: a lock token authorizes *modification*. The Collectives Text editor takes a
+# files_lock lock for the life of a session, so a bare PUT is refused with 423 Locked.
+# UNLOCK cannot be forced from here (the server answers 500, "only the lock owner can
+# unlock", because it checks an owner credential rather than the published token), but the
+# published token is exactly what If: needs. The token ROTATES whenever the session
+# re-locks, so it is read per request and never cached.
+dav_lock_token() { # <relative-path> -> token or empty string
+  curl -sS -u "$COLLECTIVE_USER:$COLLECTIVE_TOKEN" -X PROPFIND -H 'Content-Type: application/xml' \
+    -H 'Depth: 0' --data '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:lockdiscovery/></d:prop></d:propfind>' \
+    "$DAV/$(enc "$1")" 2>/dev/null | grep -oE 'opaquelocktoken:[^<]+' | head -1
+}
+
 dav_put() { # <relative-path> <source-file>
-  "${DAVC[@]}" -T "$2" -H 'Content-Type: text/markdown' "$DAV/$(enc "$1")" >/dev/null
+  local p="$1" src="$2" tok code
+  local -a hdr=()
+  tok=$(dav_lock_token "$p")
+  # An array, not ${tok:+-H "If: …"}: unquoted expansion splits on the space inside the
+  # header value and silently sends a malformed header.
+  [[ -n "$tok" ]] && hdr=(-H "If: (<${tok}>)")
+  # --fail-with-body would turn a 4xx into an opaque curl exit, so state the call ourselves.
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -u "$COLLECTIVE_USER:$COLLECTIVE_TOKEN" \
+    "${hdr[@]}" -T "$src" -H 'Content-Type: text/markdown' "$DAV/$(enc "$p")")
+  case "$code" in
+    2*) ;;
+    423) echo "collective: $p is locked by an editor session that re-locked after the token read; close or reload that tab, then retry" >&2; return 1 ;;
+    *) echo "collective: PUT $p failed with HTTP $code" >&2; return 1 ;;
+  esac
+  # A 2xx is not proof of content: re-read the size. Confirmed on a real page where the
+  # editor had flushed a 2-byte buffer, so "no error" and "no content" were both true.
+  local want got
+  want=$(wc -c < "$src"); got=$(dav_get "$p" | wc -c)
+  if [[ "$want" != "$got" ]]; then
+    echo "collective: PUT $p accepted but the server holds $got of $want bytes" >&2; return 1
+  fi
 }
 
 # List the default site plus every COLLECTIVE_SITE_<NAME>_* profile found in the
