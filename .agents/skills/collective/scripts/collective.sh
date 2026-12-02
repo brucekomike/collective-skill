@@ -227,10 +227,15 @@ dav_get() { "${DAVC[@]}" "$DAV/$(enc "$1")"; }
 # unlock", because it checks an owner credential rather than the published token), but the
 # published token is exactly what If: needs. The token ROTATES whenever the session
 # re-locks, so it is read per request and never cached.
-dav_lock_token() { # <relative-path> -> token or empty string
+dav_lock_token() { # <relative-path> -> token or empty string (always exit 0)
+  # An unlocked page — or a file the server has not created yet — yields no
+  # opaquelocktoken, so grep exits 1. Under `set -euo pipefail` that non-zero would
+  # abort the caller's `tok=$(...)` assignment, making every write to an unlocked
+  # page die silently with exit 1. `|| true` keeps the no-lock case a successful
+  # empty result (no If: header) rather than a fatal error.
   curl -sS -u "$COLLECTIVE_USER:$COLLECTIVE_TOKEN" -X PROPFIND -H 'Content-Type: application/xml' \
     -H 'Depth: 0' --data '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:lockdiscovery/></d:prop></d:propfind>' \
-    "$DAV/$(enc "$1")" 2>/dev/null | grep -oE 'opaquelocktoken:[^<]+' | head -1
+    "$DAV/$(enc "$1")" 2>/dev/null | grep -oE 'opaquelocktoken:[^<]+' | head -1 || true
 }
 
 dav_put() { # <relative-path> <source-file>
