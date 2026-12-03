@@ -1,2 +1,10 @@
 config.sh
 .config/
+
+# common baseline (vibe-station src/common/gitignore)
+**/build
+**/archives
+**/.venv
+**/__pycache__
+**/.DS_Store
+**/._*
